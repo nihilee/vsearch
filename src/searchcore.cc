@@ -630,7 +630,8 @@ void align_delayed(struct searchinfo_s * si, int64_t maxaccepts,
 
 void search_onequery_state(struct searchinfo_s * si, int seqmask,
                            int64_t maxaccepts, int64_t maxrejects,
-                           double query_cov, minheap_t * heap)
+                           double query_cov, minheap_t * heap,
+                           int64_t stop_below_count)
 {
   si->hit_count = 0;
 
@@ -676,6 +677,12 @@ void search_onequery_state(struct searchinfo_s * si, int seqmask,
          (!minheap_isempty(heap)))
     {
       elem_t e = minheap_poplast(heap);
+
+      /* optional provable pruning: candidates are popped in non-increasing
+         shared-kmer count order; a candidate with count below the proven
+         lower bound of any acceptable hit can never be accepted */
+      if (stop_below_count > 0 && (int64_t) e.count < stop_below_count)
+        break;
       
       struct hit * hit = si->hits + si->hit_count;
 
@@ -717,7 +724,7 @@ void search_onequery_state(struct searchinfo_s * si, int seqmask,
 void search_onequery(struct searchinfo_s * si, int seqmask)
 {
   search_onequery_state(si, seqmask, opt_maxaccepts, opt_maxrejects,
-                        opt_query_cov, si->m);
+                        opt_query_cov, si->m, 0);
 }
 
 struct hit * search_findbest2_byid(struct searchinfo_s * si_p,

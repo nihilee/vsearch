@@ -243,6 +243,88 @@ void search_output_results(int hit_count,
   pthread_mutex_unlock(&mutex_output);
 }
 
+
+static int cmp_u64_asc(const void * a, const void * b)
+{
+  uint64_t x = *(const uint64_t *) a;
+  uint64_t y = *(const uint64_t *) b;
+  if (x < y) return -1;
+  if (x > y) return 1;
+  return 0;
+}
+
+/* Provable lower bound on the number of distinct query k-mers shared with any
+   candidate that an alignment can accept (identity iddef=2 >= opt_id,
+   query coverage >= opt_query_cov).
+
+   Derivation (k = opt_wordlength, L = qlen, M = number of masked query
+   positions according to the k-mer sampling mask table):
+   - accepted alignment: A = matching columns, B = mismatch columns,
+     G = internal gap columns, internal length I = A + B + G.
+     id2 = 100*A/I >= 100*opt_id  =>  B + G <= A*(1/opt_id - 1)
+                                                <= L*(1/opt_id - 1).
+     qcov: A + B >= opt_query_cov * L.
+   - split the alignment into ungapped blocks (<= G+1 blocks).  In a block of
+     length s with m mismatches, k-mer windows of all-match columns number at
+     least s - (k-1) - k*m.  Summing over blocks:
+       clean windows >= (A+B) - (k-1)*(G+1) - k*B
+                     >= opt_query_cov*L - (k-1) - k*(B+G)
+                     >= opt_query_cov*L - (k-1) - k*L*(1/opt_id - 1).
+     a masked query position breaks at most k windows => subtract k*M.
+   - each clean window's k-mer occurs in the target; a distinct query k-mer
+     can account for at most u windows (u = max multiplicity of a k-mer over
+     all query windows).  So the target shares at least ceil(clean / u)
+     distinct query k-mers, i.e. its k-mer count >= that value.
+   (we subtract extra margin for floating point safety) */
+static int64_t usearch_auto_min_count(char * qseq, int qlen, int seqmask)
+{
+  int k = (int) opt_wordlength;
+  int nwin = qlen - k + 1;
+  if (nwin <= 0 || opt_query_cov <= 0.0 || opt_id <= 0.0)
+    return 0;
+
+  unsigned int * maskmap = (seqmask != MASK_NONE) ?
+    chrmap_mask_lower : chrmap_mask_ambig;
+
+  int masked = 0;
+  for (int i = 0; i < qlen; i++)
+    if (maskmap[(int) (unsigned char) qseq[i]] != 0)
+      masked++;
+
+  uint64_t * codes = (uint64_t *) xmalloc(sizeof(uint64_t) * nwin);
+  for (int i = 0; i < nwin; i++)
+    {
+      uint64_t code = 0;
+      for (int j = 0; j < k; j++)
+        code = (code << 2) | chrmap_2bit[(int) (unsigned char) qseq[i + j]];
+      codes[i] = code;
+    }
+  qsort(codes, nwin, sizeof(uint64_t), cmp_u64_asc);
+  int u = 1;
+  int run = 1;
+  for (int i = 1; i < nwin; i++)
+    {
+      if (codes[i] == codes[i - 1])
+        {
+          run++;
+          if (run > u)
+            u = run;
+        }
+      else
+        run = 1;
+    }
+  xfree(codes);
+
+  double clean = opt_query_cov * qlen - (k - 1)
+    - (double) k * qlen * (1.0 / opt_id - 1.0) - (double) k * masked;
+  if (clean <= 1.0)
+    return 0;
+  int64_t t = (int64_t) floor((clean - 1.0) / u);
+  if (t < 1)
+    return 0;
+  return t;
+}
+
 int search_query(int64_t t)
 {
   for (int s = 0; s < opt_strand; s++)
@@ -259,8 +341,13 @@ int search_query(int64_t t)
           hardmask(si->qsequence, si->qseqlen);
         }
 
-      /* perform search */
-      search_onequery(si, opt_qmask);
+      /* perform search (optional provable pruning of hopeless candidates) */
+      int64_t min_count = 0;
+      if (opt_iddef == 2 && opt_query_cov > 0.0)
+        min_count = usearch_auto_min_count(si->qsequence, si->qseqlen,
+                                           opt_qmask);
+      search_onequery_state(si, opt_qmask, opt_maxaccepts, opt_maxrejects,
+                            opt_query_cov, si->m, min_count);
     }
 
   struct hit * hits;

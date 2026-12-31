@@ -146,7 +146,8 @@ void search_onequery(struct searchinfo_s * si, int seqmask);
 
 void search_onequery_state(struct searchinfo_s * si, int seqmask,
                            int64_t maxaccepts, int64_t maxrejects,
-                           double query_cov, minheap_t * heap);
+                           double query_cov, minheap_t * heap,
+                           int64_t stop_below_count);
 
 struct hit * search_findbest2_byid(struct searchinfo_s * si_p,
                                    struct searchinfo_s * si_m);
