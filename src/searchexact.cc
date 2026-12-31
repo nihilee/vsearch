@@ -143,7 +143,7 @@ void add_hit(struct searchinfo_s * si, uint64_t seqno)
       hp->accepted = 0;
       hp->rejected = 0;
       hp->weak = 0;
-      (void) search_acceptable_aligned(si, hp);
+      (void) search_acceptable_aligned(si, hp, opt_query_cov);
     }
 }
 

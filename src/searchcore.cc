@@ -161,7 +161,7 @@ bool search_enough_kmers(struct searchinfo_s * si,
   return (count >= opt_minwordmatches) || (count >= si->kmersamplecount);
 }
 
-void search_topscores(struct searchinfo_s * si)
+void search_topscores(struct searchinfo_s * si, minheap_t * heap)
 {
   /*
     Count the kmer hits in each database sequence and
@@ -176,7 +176,7 @@ void search_topscores(struct searchinfo_s * si)
   /* zero counts */
   memset(si->kmers, 0, indexed_count * sizeof(count_t));
   
-  minheap_empty(si->m);
+  minheap_empty(heap);
 
   for(unsigned int i=0; i<si->kmersamplecount; i++)
     {
@@ -220,11 +220,11 @@ void search_topscores(struct searchinfo_s * si)
           novel.seqno = seqno;
           novel.length = length;
 
-          minheap_add(si->m, & novel);
+          minheap_add(heap, & novel);
         }
     }
 
-  minheap_sort(si->m);
+  minheap_sort(heap);
 }
 
 int seqncmp(char * a, char * b, uint64_t n)
@@ -423,7 +423,8 @@ int search_acceptable_unaligned(struct searchinfo_s * si,
 }
 
 int search_acceptable_aligned(struct searchinfo_s * si,
-                              struct hit * hit)
+                              struct hit * hit,
+                              double query_cov)
 {
   if (/* weak_id */
       (hit->id >= 100.0 * opt_weak_id) &&
@@ -440,7 +441,7 @@ int search_acceptable_aligned(struct searchinfo_s * si,
       ((!opt_rightjust) || (hit->trim_q_right +
                             hit->trim_t_right == 0)) &&
       /* query_cov */
-      (hit->matches + hit->mismatches >= opt_query_cov * si->qseqlen) &&
+      (hit->matches + hit->mismatches >= query_cov * si->qseqlen) &&
       /* target_cov */
       (hit->matches + hit->mismatches >=
        opt_target_cov * db_getsequencelen(hit->target)) &&
@@ -499,7 +500,8 @@ int search_acceptable_aligned(struct searchinfo_s * si,
     }
 }
 
-void align_delayed(struct searchinfo_s * si)
+void align_delayed(struct searchinfo_s * si, int64_t maxaccepts,
+                   int64_t maxrejects, double query_cov)
 {
   /* compute global alignment */
   
@@ -536,7 +538,7 @@ void align_delayed(struct searchinfo_s * si)
   for(int x = si->finalized; x < si->hit_count; x++)
     {
       /* maxrejects or maxaccepts reached - ignore remaining hits */
-      if ((si->rejects < opt_maxrejects) && (si->accepts < opt_maxaccepts))
+      if ((si->rejects < maxrejects) && (si->accepts < maxaccepts))
         {
           struct hit * hit = si->hits + x;
       
@@ -609,7 +611,7 @@ void align_delayed(struct searchinfo_s * si)
               align_trim(hit);
               
               /* test accept/reject criteria after alignment */
-              if (search_acceptable_aligned(si, hit))
+              if (search_acceptable_aligned(si, hit, query_cov))
                 si->accepts++;
               else
                 si->rejects++;
@@ -626,7 +628,9 @@ void align_delayed(struct searchinfo_s * si)
   si->finalized = si->hit_count;
 }
 
-void search_onequery(struct searchinfo_s * si, int seqmask)
+void search_onequery_state(struct searchinfo_s * si, int seqmask,
+                           int64_t maxaccepts, int64_t maxrejects,
+                           double query_cov, minheap_t * heap)
 {
   si->hit_count = 0;
 
@@ -656,7 +660,7 @@ void search_onequery(struct searchinfo_s * si, int seqmask)
                & si->kmersamplecount, & si->kmersample, seqmask);
   
   /* find database sequences with the most kmer hits */
-  search_topscores(si);
+  search_topscores(si, heap);
   
   /* analyse targets with the highest number of kmer hits */
   si->accepts = 0;
@@ -666,12 +670,12 @@ void search_onequery(struct searchinfo_s * si, int seqmask)
   int delayed = 0;
 
   int t = 0;
-  while ((si->finalized + delayed < opt_maxaccepts + opt_maxrejects - 1) &&
-         (si->rejects < opt_maxrejects) &&
-         (si->accepts < opt_maxaccepts) && 
-         (!minheap_isempty(si->m)))
+  while ((si->finalized + delayed < maxaccepts + maxrejects - 1) &&
+         (si->rejects < maxrejects) &&
+         (si->accepts < maxaccepts) && 
+         (!minheap_isempty(heap)))
     {
-      elem_t e = minheap_poplast(si->m);
+      elem_t e = minheap_poplast(heap);
       
       struct hit * hit = si->hits + si->hit_count;
 
@@ -698,16 +702,22 @@ void search_onequery(struct searchinfo_s * si, int seqmask)
 
       if (delayed == MAXDELAYED)
         {
-          align_delayed(si);
+          align_delayed(si, maxaccepts, maxrejects, query_cov);
           delayed = 0;
         }
       t++;
     }  
   if (delayed > 0)
-    align_delayed(si);
+    align_delayed(si, maxaccepts, maxrejects, query_cov);
   
   delete si->lma;
   xfree(scorematrix);
+}
+
+void search_onequery(struct searchinfo_s * si, int seqmask)
+{
+  search_onequery_state(si, seqmask, opt_maxaccepts, opt_maxrejects,
+                        opt_query_cov, si->m);
 }
 
 struct hit * search_findbest2_byid(struct searchinfo_s * si_p,

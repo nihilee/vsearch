@@ -790,7 +790,7 @@ void cluster_core_parallel()
                       if (! hit->rejected)
                         {
                           /* test accept/reject criteria after alignment */
-                          if (search_acceptable_aligned(si, hit))
+                          if (search_acceptable_aligned(si, hit, opt_query_cov))
                             si->accepts++;
                           else
                             si->rejects++;

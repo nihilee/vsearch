@@ -144,6 +144,10 @@ struct searchinfo_s
 
 void search_onequery(struct searchinfo_s * si, int seqmask);
 
+void search_onequery_state(struct searchinfo_s * si, int seqmask,
+                           int64_t maxaccepts, int64_t maxrejects,
+                           double query_cov, minheap_t * heap);
+
 struct hit * search_findbest2_byid(struct searchinfo_s * si_p,
                                    struct searchinfo_s * si_m);
 
@@ -153,7 +157,8 @@ struct hit * search_findbest2_bysize(struct searchinfo_s * si_p,
 int search_acceptable_unaligned(struct searchinfo_s * si, int target);
 
 int search_acceptable_aligned(struct searchinfo_s * si,
-                              struct hit * hit);
+                              struct hit * hit,
+                              double query_cov);
 
 void align_trim(struct hit * hit);
 

@@ -440,7 +440,7 @@ void allpairs_thread_run(int64_t t)
                   align_trim(hit);
                   
                   /* test accept/reject criteria after alignment */
-                  if (opt_acceptall || search_acceptable_aligned(si, hit))
+                  if (opt_acceptall || search_acceptable_aligned(si, hit, opt_query_cov))
                     finalhits[si->accepts++] = *hit;
                 }
               
